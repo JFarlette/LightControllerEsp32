@@ -226,7 +226,7 @@ Will have two buttons:
 
 Manual
 
-----;
+-------
 
 Lights: On
 
@@ -258,7 +258,7 @@ At the botton of the page will be two buttons:
 
 Automatic
 
------------;
+-------
 
 |     |**Daily Light Schedule**|          |
 |-----|------------------------|----------|
@@ -291,7 +291,7 @@ At the bottom of the page will be two buttons:
 
 Configuration
 
-----------;
+-------
 **Current Date & Time:**
 
 Year: [2026] Month: [09] Day: [23]
