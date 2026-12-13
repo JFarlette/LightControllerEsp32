@@ -72,7 +72,7 @@ LightSchedulePrototype - composed of two EventTimePrototype properties:
 - OnTime: the event time the lights should be turned on
 - OffTime: the event time the lights should be turned off
 
-If OffTime is before OnTime it means the light should be turned off at the specified time on the next day.
+If OffTime is before OnTime, it normally means the light should be turned off at the specified time on the next day. A Sunrise OffTime that is earlier than OnTime is treated as next-day sunrise when OnTime is at or after that date's sunset; otherwise, the schedule is skipped for that date.
 
 ### LightSchedule
 
@@ -81,20 +81,20 @@ LightSchedule is a LightSchedulePrototype instantiated for a specific date.
 - Date: the date of the On event
 - OnTime: the EventTime the light should be turned on.  If the OnTime property in the LightSchedulePrototype was Sunrise or Sunset, the OnTime should contain the calculated sunrise or sunset time for Date.
 - OffTime: the EventTime the light should be turned off.  If the OffTime property in the LightSchedulePrototype was Sunrise or Sunset, the OffTime should contain the calculated sunrise or sunset time for Date.
-If OffTime was before OnTime in the prototype the OffTime date will be one day later than Date.
+If OffTime was before OnTime in the prototype, its date will be one day later than Date. A Sunrise OffTime before OnTime is next-day sunrise for an interval starting at or after sunset; otherwise, that day's schedule is skipped.
 
 ### DailySchedulePrototype
 
 DailySchedulePrototype - a list composed of 0 or more LightSchedulePrototype objects.  
 
 - If there are 0 LightSchedulePrototype objects in the list, the lights are never turned on in Automatic mode.  
-- If there is only one, the light should be turned on and off at the specified times.  If the off time is before the on time it means the light should turned off at the specified time of the next day.
+- If there is only one, the light should be turned on and off at the specified times.  If the off time is before the on time it normally means the light should be turned off at the specified time of the next day.  If a Sunrise off time is before the on time, it is next-day sunrise when the on time is at or after sunset; otherwise, that day's schedule is skipped.
 - If there are more than one LightSchedule objects and their time spans do not overlap then the light will be turned on and off once for each LightSchedule in a 24 hour period.  
 - If two or more LightSchedulePrototype object time spans overlap or are adjacent, merge them into one timespan.  The light will be turned on at the earliest OnTime value and off at the latest OffTime value.
 
 ### DailySchedule
 
-DailySchedule is a list of LightSchedule objects.  It is instantiated from DailySchedulePrototype for a specific date.  The Off event of the last LightSchedule may be the day after Date if the LightSchedulePrototype specified an OffTime that was earlier than the OnTime.
+DailySchedule is a list of LightSchedule objects.  It is instantiated from DailySchedulePrototype for a specific date.  The Off event of the last LightSchedule may be the day after Date if the LightSchedulePrototype specified an OffTime that was earlier than the OnTime, including a Sunrise OffTime for a schedule starting at or after sunset.
 
 - Date: the date of the earliest LightSchedule OnTime property.
 
@@ -155,7 +155,7 @@ Once the LightSchedulePrototype list has been compacted, the DailyScheduleProtot
 
 Once the DailySchedule is known for the current date, the desired current state of the lights can be calculated by comparing the LightSchedule objects to the current date and time.  Once the desired state is determined the State object should be set to the correct state and the lights as a result turned on or off if necessary.
 
-The scheduling algorithm should then determine the next event time in the DailySchedule and wait for that event time.  When it is reached, it should update the State object based on the schedule.  This process should continue until midnight.  At midnight when the date increments, the DailySchedule should be instantiated for the next day and the scheduling loop should continue for the next day.  If a LightSchedule's OnTime is after its OffTime, the entire LightSchedule should be skipped.
+The scheduling algorithm should then determine the next event time in the DailySchedule and wait for that event time.  When it is reached, it should update the State object based on the schedule.  This process should continue until midnight.  At midnight when the date increments, the DailySchedule should be instantiated for the next day and the scheduling loop should continue for the next day.  If a Sunrise OffTime resolves before its OnTime, treat it as next-day sunrise when OnTime is at or after sunset; otherwise, skip the LightSchedule for that date.
 
 If the DS3231 RTC is unavailable or returns an invalid date/time, set State to Off, set D13 low, set the built-in LED low, and display an RTC error on the Main page.  The controller should retry RTC initialization or reads and resume automatic scheduling when valid time becomes available.
 

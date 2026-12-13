@@ -339,7 +339,13 @@ std::vector<Span> spansForDays(int64_t firstDay, int64_t lastDay) {
       const uint16_t off = resolveEvent(prototype.off, month, date);
       int64_t start = day * 1440 + on;
       int64_t end = day * 1440 + off;
-      if (off < on) end += 1440;
+      if (off < on) {
+        if (prototype.off.kind == EventKind::Sunrise &&
+            on < resolveSolar(month, date, false)) {
+          continue;
+        }
+        end += 1440;
+      }
       if (end > start) spans.push_back({start, end, prototype.on});
     }
   }
