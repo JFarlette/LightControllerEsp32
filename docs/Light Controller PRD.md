@@ -18,8 +18,8 @@ Persist the following using ESP32 non-volatile storage:
 
 The RTC battery supplies persistence for the RTC date and time.  On first boot or after a settings reset, use Automatic mode and a default schedule containing:
 
-- On at 5:30am and Off at Sunrise
-- On at Sunset and Off at 12:30am
+- On at 5:30am and Off at Sunrise+15
+- On at Sunset-15 and Off at 12:30am
 
 The 12:30am OffTime is earlier than its associated Sunset OnTime, so the resulting OffTime is on the following day.
 
@@ -59,6 +59,12 @@ Supported constants are:
 
 - Sunrise - the event should occur at the calculated time of the sunrise for the day
 - Sunset - similarly for sunset
+- Sunrise and Sunset may each have an optional signed whole-minute offset, written
+  directly after the constant (for example, `Sunset+30` or `Sunrise-10`).
+  Positive offsets occur after the solar event and negative offsets occur before it.
+  Fractional-minute offsets are not supported. An omitted offset is zero.
+  Offsets are applied to the calculated solar time; if the adjusted event crosses
+  midnight, it occurs on the corresponding adjacent calendar day.
 The constants should be compared ignoring case for maximum input flexibility.
 
 ### EventTime
@@ -79,22 +85,22 @@ If OffTime is before OnTime, it normally means the light should be turned off at
 LightSchedule is a LightSchedulePrototype instantiated for a specific date.
 
 - Date: the date of the On event
-- OnTime: the EventTime the light should be turned on.  If the OnTime property in the LightSchedulePrototype was Sunrise or Sunset, the OnTime should contain the calculated sunrise or sunset time for Date.
-- OffTime: the EventTime the light should be turned off.  If the OffTime property in the LightSchedulePrototype was Sunrise or Sunset, the OffTime should contain the calculated sunrise or sunset time for Date.
-If OffTime was before OnTime in the prototype, its date will be one day later than Date. A Sunrise OffTime before OnTime is next-day sunrise for an interval starting at or after sunset; otherwise, that day's schedule is skipped.
+- OnTime: the EventTime the light should be turned on. If the OnTime property in the LightSchedulePrototype was Sunrise or Sunset, the OnTime should contain that solar time for Date adjusted by its optional offset.
+- OffTime: the EventTime the light should be turned off. If the OffTime property in the LightSchedulePrototype was Sunrise or Sunset, the OffTime should contain that solar time for Date adjusted by its optional offset.
+If OffTime resolves before OnTime, its date will be one day later than Date. A Sunrise OffTime that resolves before OnTime is next-day sunrise for an interval starting at or after sunset; otherwise, that day's schedule is skipped.
 
 ### DailySchedulePrototype
 
 DailySchedulePrototype - a list composed of 0 or more LightSchedulePrototype objects.  
 
 - If there are 0 LightSchedulePrototype objects in the list, the lights are never turned on in Automatic mode.  
-- If there is only one, the light should be turned on and off at the specified times.  If the off time is before the on time it normally means the light should be turned off at the specified time of the next day.  If a Sunrise off time is before the on time, it is next-day sunrise when the on time is at or after sunset; otherwise, that day's schedule is skipped.
+- If there is only one, the light should be turned on and off at the specified times. If the off time resolves before the on time it normally means the light should be turned off at the specified time of the next day. A Sunrise OffTime that resolves before OnTime is next-day sunrise when OnTime is at or after sunset; otherwise, that day's schedule is skipped.
 - If there are more than one LightSchedule objects and their time spans do not overlap then the light will be turned on and off once for each LightSchedule in a 24 hour period.  
 - If two or more LightSchedulePrototype object time spans overlap or are adjacent, merge them into one timespan.  The light will be turned on at the earliest OnTime value and off at the latest OffTime value.
 
 ### DailySchedule
 
-DailySchedule is a list of LightSchedule objects.  It is instantiated from DailySchedulePrototype for a specific date.  The Off event of the last LightSchedule may be the day after Date if the LightSchedulePrototype specified an OffTime that was earlier than the OnTime, including a Sunrise OffTime for a schedule starting at or after sunset.
+DailySchedule is a list of LightSchedule objects. It is instantiated from DailySchedulePrototype for a specific date. The Off event of the last LightSchedule may be the day after Date if the LightSchedulePrototype specified an OffTime that resolves earlier than OnTime, including a Sunrise OffTime for a schedule starting at or after sunset.
 
 - Date: the date of the earliest LightSchedule OnTime property.
 
@@ -157,7 +163,7 @@ Once the DailySchedule is known for the current date, the desired current state 
 
 The scheduling algorithm should then determine the next event time in the DailySchedule and wait for that event time.  When it is reached, it should update the State object based on the schedule.  This process should continue until midnight.  At midnight when the date increments, the DailySchedule should be instantiated for the next day and the scheduling loop should continue for the next day.  If a Sunrise OffTime resolves before its OnTime, treat it as next-day sunrise when OnTime is at or after sunset; otherwise, skip the LightSchedule for that date.
 
-If the DS3231 RTC is unavailable or returns an invalid date/time, set State to Off, set D13 low, set the built-in LED low, and display an RTC error on the Main page.  The controller should retry RTC initialization or reads and resume automatic scheduling when valid time becomes available.
+If the DS3231 RTC is unavailable or returns an invalid date/time, set State to Off, set D13 low, set the built-in LED low, and display an RTC error on the Main page. The controller should retry RTC initialization or reads and resume automatic scheduling when valid time becomes available. Sunrise and Sunset schedule entries are resolved using the solar time for their prototype date and then adjusted by the specified signed whole-minute offset.
 
 ## User Interface
 
@@ -247,7 +253,7 @@ The table will have three columns:
 2) The second column will have the state of each light schedule event - either On or Off
 3) The third column will have the times of each light schedule event
 
-Each On/Off row represents one side of a LightSchedulePrototype.  Add (+) appends a new On row followed by a new Off row, both initially set to `12:00am`.  Times are edited inline using separate hour, minute, and AM/PM controls or a 12-hour time input.  The time controls may select `Sunrise` or `Sunset` instead of a clock time.  Changes remain local to the page until Start Schedule or a confirmed Back action.  Invalid or incomplete times must be highlighted and must not be saved.
+Each On/Off row represents one side of a LightSchedulePrototype.  Add (+) appends a new On row followed by a new Off row, both initially set to `12:00am`.  Times are edited inline using separate hour, minute, and AM/PM controls or a 12-hour time input. The time controls may select `Sunrise` or `Sunset` instead of a clock time, optionally followed by a signed whole-minute offset (for example, `Sunset+30` or `Sunrise-10`). Fractional offsets are invalid. Changes remain local to the page until Start Schedule or a confirmed Back action. Invalid or incomplete times must be highlighted and must not be saved.
 
 At the botton of the page will be two buttons:
 

@@ -5,6 +5,9 @@
 #include <Wire.h>
 
 #include <algorithm>
+#include <errno.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <vector>
 
 namespace {
@@ -25,6 +28,7 @@ enum class EventKind : uint8_t { Clock, Sunrise, Sunset };
 struct EventTime {
   EventKind kind = EventKind::Clock;
   uint16_t minutes = 0;
+  int32_t offsetMinutes = 0;
 };
 
 struct SchedulePrototype {
@@ -221,18 +225,34 @@ String trimLower(String value) {
 
 bool parseTime(const String &input, EventTime &result) {
   String value = trimLower(input);
-  if (value == "sunrise") {
-    result.kind = EventKind::Sunrise;
+  value.replace(" ", "");
+  const bool isSunrise = value.startsWith("sunrise");
+  const bool isSunset = value.startsWith("sunset");
+  if (isSunrise || isSunset) {
+    const String name = isSunrise ? "sunrise" : "sunset";
+    const String offsetText = value.substring(name.length());
+    long offset = 0;
+    if (offsetText.length()) {
+      if ((offsetText[0] != '+' && offsetText[0] != '-') ||
+          offsetText.length() == 1) {
+        return false;
+      }
+      for (size_t i = 1; i < offsetText.length(); ++i)
+        if (!isDigit(offsetText[i])) return false;
+      errno = 0;
+      char *end = nullptr;
+      offset = strtol(offsetText.c_str(), &end, 10);
+      if (errno == ERANGE || end == offsetText.c_str() || *end != '\0' ||
+          offset < INT32_MIN || offset > INT32_MAX) {
+        return false;
+      }
+    }
+    result.kind = isSunrise ? EventKind::Sunrise : EventKind::Sunset;
     result.minutes = 0;
-    return true;
-  }
-  if (value == "sunset") {
-    result.kind = EventKind::Sunset;
-    result.minutes = 0;
+    result.offsetMinutes = static_cast<int32_t>(offset);
     return true;
   }
 
-  value.replace(" ", "");
   bool hasMeridiem = false;
   bool isPm = false;
   if (value.endsWith("am") || value.endsWith("pm")) {
@@ -268,6 +288,7 @@ bool parseTime(const String &input, EventTime &result) {
   }
   result.kind = EventKind::Clock;
   result.minutes = static_cast<uint16_t>(hour * 60 + minute);
+  result.offsetMinutes = 0;
   return true;
 }
 
@@ -282,14 +303,26 @@ String formatTime(uint16_t minutes) {
 
 String eventText(const EventTime &event, uint16_t resolvedMinutes) {
   String text = formatTime(resolvedMinutes);
-  if (event.kind == EventKind::Sunrise) text += F(" (sunrise)");
-  if (event.kind == EventKind::Sunset) text += F(" (sunset)");
+  if (event.kind != EventKind::Clock) {
+    text += event.kind == EventKind::Sunrise ? F(" (sunrise")
+                                             : F(" (sunset");
+    if (event.offsetMinutes > 0) text += '+';
+    if (event.offsetMinutes != 0) {
+      text += String(event.offsetMinutes);
+      text += F(" min");
+    }
+    text += ')';
+  }
   return text;
 }
 
 String eventValue(const EventTime &event) {
-  if (event.kind == EventKind::Sunrise) return F("Sunrise");
-  if (event.kind == EventKind::Sunset) return F("Sunset");
+  if (event.kind != EventKind::Clock) {
+    String value = event.kind == EventKind::Sunrise ? F("Sunrise") : F("Sunset");
+    if (event.offsetMinutes > 0) value += '+';
+    if (event.offsetMinutes != 0) value += String(event.offsetMinutes);
+    return value;
+  }
   return formatTime(event.minutes);
 }
 
@@ -321,10 +354,20 @@ uint16_t resolveSolar(uint8_t month, uint8_t day, bool sunrise) {
   return static_cast<uint16_t>(constrain(static_cast<int>(lround(value)), 0, 1439));
 }
 
-uint16_t resolveEvent(const EventTime &event, uint8_t month, uint8_t day) {
-  if (event.kind == EventKind::Sunrise) return resolveSolar(month, day, true);
-  if (event.kind == EventKind::Sunset) return resolveSolar(month, day, false);
+int64_t resolveEvent(const EventTime &event, uint8_t month, uint8_t day) {
+  if (event.kind == EventKind::Sunrise)
+    return static_cast<int64_t>(resolveSolar(month, day, true)) +
+           event.offsetMinutes;
+  if (event.kind == EventKind::Sunset)
+    return static_cast<int64_t>(resolveSolar(month, day, false)) +
+           event.offsetMinutes;
   return event.minutes;
+}
+
+uint16_t minuteOfDay(int64_t minutes) {
+  minutes %= 1440;
+  if (minutes < 0) minutes += 1440;
+  return static_cast<uint16_t>(minutes);
 }
 
 std::vector<Span> spansForDays(int64_t firstDay, int64_t lastDay) {
@@ -335,13 +378,13 @@ std::vector<Span> spansForDays(int64_t firstDay, int64_t lastDay) {
     int date;
     civilFromDays(day, year, month, date);
     for (const SchedulePrototype &prototype : schedules) {
-      const uint16_t on = resolveEvent(prototype.on, month, date);
-      const uint16_t off = resolveEvent(prototype.off, month, date);
+      const int64_t on = resolveEvent(prototype.on, month, date);
+      const int64_t off = resolveEvent(prototype.off, month, date);
       int64_t start = day * 1440 + on;
       int64_t end = day * 1440 + off;
       if (off < on) {
         if (prototype.off.kind == EventKind::Sunrise &&
-            on < resolveSolar(month, date, false)) {
+            on < static_cast<int64_t>(resolveSolar(month, date, false))) {
           continue;
         }
         end += 1440;
@@ -418,11 +461,10 @@ String nextEventText() {
   for (const Span &span : spans) {
     if (span.start > now)
       return String(F("Lights: On at ")) +
-             eventText(span.startSource,
-                       static_cast<uint16_t>(span.start % 1440));
+             eventText(span.startSource, minuteOfDay(span.start));
     if (span.end > now && span.start <= now)
       return String(F("Lights: Off at ")) +
-             formatTime(static_cast<uint16_t>(span.end % 1440));
+             formatTime(minuteOfDay(span.end));
   }
   return F("No upcoming events");
 }
@@ -521,7 +563,8 @@ String automaticPageBody() {
                   "<form method='post' action='/schedule' id='scheduleForm'>"
                   "<table><thead><tr><th><button class='small' type='button' "
                   "onclick='addSchedule()'>+</button></th><th>State</th>"
-                  "<th>Time (12/24-hour, Sunrise, or Sunset)</th></tr></thead>"
+                  "<th>Time (12/24-hour or Sunrise/Sunset +/- minutes)</th></tr>"
+                  "</thead>"
                   "<tbody id='scheduleRows'>");
   for (size_t i = 0; i < schedules.size(); ++i) {
     body += F("<tr class='schedule-start'><td rowspan='2'><button "
@@ -565,7 +608,7 @@ String automaticPageBody() {
             "location.href='/';}"
             "document.getElementById('scheduleForm').addEventListener('submit',e=>"
             "{let ok=true;document.querySelectorAll('.time').forEach(x=>{let v="
-            "x.value.trim();let valid=/^(sunrise|sunset)$/i.test(v)||"
+            "x.value.trim();let valid=/^(sunrise|sunset)([+-]\\d+)?$/i.test(v)||"
             "/^(\\d{1,2}):(\\d{2})\\s*(am|pm|a|p)?$/i.test(v);"
             "x.style.borderColor=valid?'':'red';if(!valid)ok=false});"
             "if(!ok){e.preventDefault();alert('Correct the highlighted times.')}});"
@@ -592,7 +635,9 @@ void handleSaveSchedule() {
     EventTime off;
     if (!parseTime(server.arg("on" + String(i)), on) ||
         !parseTime(server.arg("off" + String(i)), off)) {
-      pageError = F("Invalid time. Use a clock time, Sunrise, or Sunset.");
+      pageError =
+          F("Invalid time. Use a clock time, Sunrise, or Sunset with an optional "
+            "whole-minute offset.");
       sendPage(F("Automatic"), automaticPageBody(), false, 400);
       pageError = "";
       return;
@@ -800,11 +845,11 @@ void loadSettings() {
 
   const String encoded = preferences.getString("schedule", "");
   if (encoded.length() == 0 && !preferences.isKey("schedule")) {
-    EventTime sunrise{EventKind::Sunrise, 0};
-    EventTime sunset{EventKind::Sunset, 0};
+    EventTime sunrise{EventKind::Sunrise, 0, 15};
+    EventTime sunset{EventKind::Sunset, 0, -15};
     schedules.push_back({EventTime{EventKind::Clock, 330}, sunrise});
     schedules.push_back({sunset, EventTime{EventKind::Clock, 30}});
-    String defaults = F("5:30 am|Sunrise;Sunset|12:30 am");
+    String defaults = F("5:30 am|Sunrise+15;Sunset-15|12:30 am");
     preferences.putString("schedule", defaults);
   } else {
     int start = 0;
